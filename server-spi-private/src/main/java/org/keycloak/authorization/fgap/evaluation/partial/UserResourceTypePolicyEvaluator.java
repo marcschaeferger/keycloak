@@ -62,7 +62,8 @@ public final class UserResourceTypePolicyEvaluator implements ResourceTypePolicy
 
         Resource resource = permission.getResource();
 
-        if (resource == null) {
+        // the resource type itself does not represent a user, even if there is a user with the same name
+        if (resource == null || resourceType.equals(resource.getName())) {
             return null;
         }
 

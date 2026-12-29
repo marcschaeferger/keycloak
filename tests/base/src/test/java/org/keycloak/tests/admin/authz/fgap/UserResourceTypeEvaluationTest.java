@@ -28,6 +28,7 @@ import jakarta.ws.rs.core.Response;
 import org.keycloak.OAuth2Constants;
 import org.keycloak.admin.client.Keycloak;
 import org.keycloak.admin.client.KeycloakBuilder;
+import org.keycloak.admin.client.resource.UserResource;
 import org.keycloak.admin.client.resource.UsersResource;
 import org.keycloak.authorization.fgap.AdminPermissionsSchema;
 import org.keycloak.models.AdminRoles;
@@ -40,6 +41,7 @@ import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.keycloak.representations.idm.authorization.GroupPolicyRepresentation;
 import org.keycloak.representations.idm.authorization.Logic;
+import org.keycloak.representations.idm.authorization.ResourceRepresentation;
 import org.keycloak.representations.idm.authorization.ScopePermissionRepresentation;
 import org.keycloak.representations.idm.authorization.UserPolicyRepresentation;
 import org.keycloak.testframework.annotations.InjectAdminClient;
@@ -74,6 +76,7 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -199,6 +202,61 @@ public class UserResourceTypeEvaluationTest extends AbstractPermissionTest {
         } catch (Exception ex) {
             assertThat(ex, instanceOf(ForbiddenException.class));
         }
+    }
+
+    @Test
+    public void testManageMembersPermissionOfUserNamedAsResourceTypeDoesNotGrantAllUsers() {
+        String myadminId = realm.admin().users().search("myadmin").get(0).getId();
+        UserPolicyRepresentation allowMyAdmin = createUserPolicy(realm, adminPermissionsClient, "Only My Admin User Policy", myadminId);
+        GroupRepresentation group = createGroup("managed-group");
+        UserRepresentation member = createUser("users");
+        realm.admin().users().get(member.getId()).joinGroup(group.getId());
+        createGroupPermission(group, Set.of(VIEW_MEMBERS, MANAGE_MEMBERS), allowMyAdmin);
+
+        // the permission applies to the member of the group
+        UserResource memberResource = realmAdminClient.realm(realm.getName()).users().get(member.getId());
+        memberResource.update(UserBuilder.create().email("users@test.com").build());
+        assertEquals("users@test.com", memberResource.toRepresentation().getEmail());
+
+        // but not to all users in the realm
+        try (Response response = realmAdminClient.realm(realm.getName()).users().create(UserBuilder.create().username(newUserUsername).build())) {
+            assertEquals(Response.Status.FORBIDDEN.getStatusCode(), response.getStatus());
+        }
+    }
+
+    @Test
+    public void testDenyForUserNamedAsResourceTypeDoesNotDenyAllUsers() {
+        String myadminId = realm.admin().users().search("myadmin").get(0).getId();
+        UserPolicyRepresentation allowMyAdmin = createUserPolicy(realm, adminPermissionsClient, "Only My Admin User Policy", myadminId);
+        UserPolicyRepresentation denyMyAdmin = createUserPolicy(Logic.NEGATIVE, realm, adminPermissionsClient, "Not My Admin User Policy", myadminId);
+        GroupRepresentation group = createGroup("protected-group");
+        UserRepresentation member = createUser("users");
+        realm.admin().users().get(member.getId()).joinGroup(group.getId());
+        createAllPermission(adminPermissionsClient, usersType, allowMyAdmin, Set.of(VIEW, MANAGE));
+        createGroupPermission(group, Set.of(MANAGE_MEMBERS), denyMyAdmin);
+
+        // the member of the group is protected
+        assertThrows(ForbiddenException.class, () -> realmAdminClient.realm(realm.getName()).users().get(member.getId())
+                .update(UserBuilder.create().email("users@test.com").build()));
+
+        // all other users can still be managed
+        try (Response response = realmAdminClient.realm(realm.getName()).users().create(UserBuilder.create().username(newUserUsername).build())) {
+            assertEquals(Response.Status.CREATED.getStatusCode(), response.getStatus());
+        }
+    }
+
+    @Test
+    public void testAllUsersPermissionDisplayNameWhenUserIsNamedAsResourceType() {
+        String myadminId = realm.admin().users().search("myadmin").get(0).getId();
+        UserPolicyRepresentation allowMyAdmin = createUserPolicy(realm, adminPermissionsClient, "Only My Admin User Policy", myadminId);
+        createUser("users");
+        String permissionName = createAllPermission(adminPermissionsClient, usersType, allowMyAdmin, Set.of(VIEW)).getName();
+        String permissionId = getScopePermissionsResource(adminPermissionsClient).findByName(permissionName).getId();
+
+        List<ResourceRepresentation> resources = getScopePermissionsResource(adminPermissionsClient).findById(permissionId).resources();
+        assertEquals(1, resources.size());
+        assertEquals(usersType, resources.get(0).getName());
+        assertEquals(usersType, resources.get(0).getDisplayName());
     }
 
     @Test

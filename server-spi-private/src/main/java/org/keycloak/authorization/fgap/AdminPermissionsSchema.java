@@ -654,7 +654,7 @@ public class AdminPermissionsSchema extends AuthorizationSchema {
     }
 
     public String getResourceName(KeycloakSession session, ResourceServer resourceServer, String resourceType, String resourceName) {
-        if (resourceType == null) {
+        if (resourceType == null || resourceType.equals(resourceName)) {
             return resourceName;
         }
 
